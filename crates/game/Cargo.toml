@@ -1,0 +1,20 @@
+[package]
+name = "atc-sim"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+macroquad = "0.4"
+sim-core = { path = "../sim-core" }
+
+[profile.dev]
+opt-level = 3
+
+[package.metadata.android]
+package_name = "com.bakrlabs.atcsim"
+build_targets = ["aarch64-linux-android"]
+label = "ATC Sim"
+version_code = 2
+version_name = "0.2"
+
+[workspace]

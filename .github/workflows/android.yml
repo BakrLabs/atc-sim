@@ -1,0 +1,26 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Physics tests
+        run: cargo test -p sim-core
+
+      - name: Build APK
+        run: |
+          docker run --rm -v "$PWD":/root/src -w /root/src \
+            notfl3/cargo-apk bash ci/build-apk.sh
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: atc-sim-apk
+          path: crates/game/target/android-artifacts/**/*.apk
