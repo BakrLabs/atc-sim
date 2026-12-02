@@ -24,11 +24,11 @@ pub fn pointers() -> Vec<Pointer> {
     if !active.is_empty() {
         return active
             .into_iter()
-            .filter(|t| !matches!(t.state, TouchPhase::Ended | TouchPhase::Cancelled))
+            .filter(|t| !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled))
             .map(|t| Pointer {
                 id: t.id,
                 pos: t.position,
-                fresh: matches!(t.state, TouchPhase::Started),
+                fresh: matches!(t.phase, TouchPhase::Started),
             })
             .collect();
     }
