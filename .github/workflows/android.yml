@@ -19,8 +19,11 @@ jobs:
           docker run --rm -v "$PWD":/root/src -w /root/src \
             notfl3/cargo-apk bash ci/build-apk.sh
 
+      - name: Fix permissions
+        run: sudo chmod -R a+rX crates/game/target
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: atc-sim-apk
-          path: crates/game/target/android-artifacts/**/*.apk
+          path: crates/game/target/android-artifacts/debug/apk/*.apk
