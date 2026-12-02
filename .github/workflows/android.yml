@@ -22,8 +22,26 @@ jobs:
       - name: Fix permissions
         run: sudo chmod -R a+rX crates/game/target
 
+      - name: Inspect and sign APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=$(ls crates/game/target/android-artifacts/debug/apk/*.apk | head -1)
+          echo "== signature before"
+          "$BT/apksigner" verify --verbose "$APK" || true
+          echo "== manifest"
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package|sdkVersion|targetSdk|native-code" || true
+          echo "== files"
+          unzip -v "$APK" | grep -E "resources.arsc|\.so|AndroidManifest" || true
+          keytool -genkeypair -keystore ci.jks -storepass android -keypass android \
+            -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BakrLabs"
+          "$BT/zipalign" -f -p 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks ci.jks --ks-pass pass:android --key-pass pass:android \
+            --out atc-sim-signed.apk aligned.apk
+          echo "== signature after"
+          "$BT/apksigner" verify --verbose atc-sim-signed.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: atc-sim-apk
-          path: crates/game/target/android-artifacts/debug/apk/*.apk
+          path: atc-sim-signed.apk
