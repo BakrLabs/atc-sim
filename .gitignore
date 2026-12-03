@@ -1,3 +1,9 @@
 target/
 Cargo.lock
 *.apk
+.gradle/
+build/
+local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/java/quad_native/
+android/app/src/main/java/com/bakrlabs/atcsim/MainActivity.java
