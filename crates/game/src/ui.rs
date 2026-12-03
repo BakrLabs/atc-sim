@@ -48,8 +48,8 @@ pub struct Layout {
     pub h: f32,
     pub u: f32,
     pub throttle: Rect,
-    pub stick_center: Vec2,
-    pub stick_radius: f32,
+    pub pitch: Rect,
+    pub bank: Rect,
     pub gear: Rect,
     pub flaps: Rect,
     pub brake: Rect,
@@ -62,48 +62,54 @@ pub struct Layout {
 impl Layout {
     pub fn new(w: f32, h: f32) -> Self {
         let u = w.min(h) / 100.0;
-        let stick_center = vec2(w - 24.0 * u, h - 26.0 * u);
-        let stick_radius = 18.0 * u;
+        let pitch = Rect::new(w - 16.0 * u, h - 74.0 * u, 12.0 * u, 64.0 * u);
 
         let bw = 24.0 * u;
         let bh = 8.0 * u;
-        let bx = w - 4.0 * u - bw;
-        let top = stick_center.y - stick_radius - 4.0 * u;
-        let slot = |i: f32| Rect::new(bx, top - (i + 1.0) * (bh + 2.0 * u), bw, bh);
+        let bx = pitch.x - 4.0 * u - bw;
+        let bottom = h - 10.0 * u;
+        let slot = |i: f32| Rect::new(bx, bottom - (i + 1.0) * bh - i * 2.0 * u, bw, bh);
+
+        let bank_w = (bx - 28.0 * u).min(60.0 * u).max(30.0 * u);
+        let reset = Rect::new(w - 18.0 * u, 2.0 * u, 14.0 * u, 7.0 * u);
+        let zoom_out = Rect::new(reset.x - 12.0 * u, 2.0 * u, 10.0 * u, 7.0 * u);
+        let zoom_in = Rect::new(zoom_out.x - 12.0 * u, 2.0 * u, 10.0 * u, 7.0 * u);
 
         Self {
             w,
             h,
             u,
             throttle: Rect::new(4.0 * u, h - 60.0 * u, 14.0 * u, 50.0 * u),
-            stick_center,
-            stick_radius,
+            pitch,
+            bank: Rect::new(24.0 * u, h - 24.0 * u, bank_w, 14.0 * u),
             gear: slot(0.0),
             flaps: slot(1.0),
             brake: slot(2.0),
             assist: slot(3.0),
-            zoom_in: Rect::new(4.0 * u, h - 84.0 * u, 10.0 * u, 8.0 * u),
-            zoom_out: Rect::new(4.0 * u, h - 74.0 * u, 10.0 * u, 8.0 * u),
-            reset: Rect::new(w - 4.0 * u - 14.0 * u, 2.0 * u, 14.0 * u, 7.0 * u),
+            zoom_in,
+            zoom_out,
+            reset,
         }
     }
+}
 
-    fn throttle_hit(&self) -> Rect {
-        let pad = 4.0 * self.u;
-        Rect::new(
-            self.throttle.x - pad,
-            self.throttle.y - pad,
-            self.throttle.w + 2.0 * pad,
-            self.throttle.h + 2.0 * pad,
-        )
-    }
+fn grow(r: Rect, by: f32) -> Rect {
+    Rect::new(r.x - by, r.y - by, r.w + 2.0 * by, r.h + 2.0 * by)
+}
+
+fn slide(offset: f32, half: f32) -> f64 {
+    ((offset / (half * 0.85)) as f64).clamp(-1.0, 1.0)
+}
+
+fn expo(x: f64) -> f64 {
+    x * (0.4 + 0.6 * x.abs())
 }
 
 #[derive(Default)]
 pub struct Inputs {
     pub throttle: f64,
-    pub stick_x: f64,
-    pub stick_y: f64,
+    pub pitch: f64,
+    pub bank: f64,
     pub brake: bool,
     pub gear: bool,
     pub flaps: bool,
@@ -115,50 +121,61 @@ pub struct Inputs {
 
 pub struct Touchpad {
     throttle: f64,
+    pitch: f64,
+    bank: f64,
     throttle_id: Option<u64>,
-    stick_id: Option<u64>,
-    stick: Vec2,
+    pitch_id: Option<u64>,
+    bank_id: Option<u64>,
 }
 
 impl Touchpad {
     pub fn new() -> Self {
-        Self { throttle: 0.0, throttle_id: None, stick_id: None, stick: Vec2::ZERO }
+        Self {
+            throttle: 0.0,
+            pitch: 0.0,
+            bank: 0.0,
+            throttle_id: None,
+            pitch_id: None,
+            bank_id: None,
+        }
     }
 
     pub fn set_throttle(&mut self, value: f64) {
         self.throttle = value;
     }
 
-    pub fn stick(&self) -> Vec2 {
-        self.stick
-    }
-
     pub fn throttle(&self) -> f64 {
         self.throttle
     }
 
+    pub fn pitch(&self) -> f64 {
+        self.pitch
+    }
+
+    pub fn bank(&self) -> f64 {
+        self.bank
+    }
+
     pub fn update(&mut self, l: &Layout, pointers: &[Pointer]) -> Inputs {
         let mut out = Inputs::default();
+        let reach = 3.0 * l.u;
 
-        if let Some(id) = self.throttle_id {
-            if !pointers.iter().any(|p| p.id == id) {
-                self.throttle_id = None;
-            }
-        }
-        if let Some(id) = self.stick_id {
-            if !pointers.iter().any(|p| p.id == id) {
-                self.stick_id = None;
+        for slot in [&mut self.throttle_id, &mut self.pitch_id, &mut self.bank_id] {
+            if let Some(id) = *slot {
+                if !pointers.iter().any(|p| p.id == id) {
+                    *slot = None;
+                }
             }
         }
 
         for p in pointers {
             if p.fresh {
-                if self.throttle_id.is_none() && l.throttle_hit().contains(p.pos) {
+                if self.throttle_id.is_none() && grow(l.throttle, reach).contains(p.pos) {
                     self.throttle_id = Some(p.id);
-                } else if self.stick_id.is_none()
-                    && p.pos.distance(l.stick_center) < l.stick_radius * 1.6
-                {
-                    self.stick_id = Some(p.id);
+                } else if self.pitch_id.is_none() && grow(l.pitch, reach).contains(p.pos) {
+                    self.pitch_id = Some(p.id);
+                } else if self.bank_id.is_none() && grow(l.bank, reach).contains(p.pos) {
+                    self.bank_id = Some(p.id);
                 } else {
                     out.gear |= l.gear.contains(p.pos);
                     out.flaps |= l.flaps.contains(p.pos);
@@ -173,27 +190,23 @@ impl Touchpad {
             }
         }
 
-        if let Some(id) = self.throttle_id {
-            if let Some(p) = pointers.iter().find(|p| p.id == id) {
-                let r = l.throttle;
-                self.throttle = (((r.y + r.h - p.pos.y) / r.h) as f64).clamp(0.0, 1.0);
-            }
+        if let Some(p) = self.throttle_id.and_then(|id| pointers.iter().find(|p| p.id == id)) {
+            let r = l.throttle;
+            self.throttle = (((r.y + r.h - p.pos.y) / r.h) as f64).clamp(0.0, 1.0);
         }
 
-        match self.stick_id.and_then(|id| pointers.iter().find(|p| p.id == id)) {
-            Some(p) => {
-                let mut v = (p.pos - l.stick_center) / l.stick_radius;
-                if v.length() > 1.0 {
-                    v = v.normalize();
-                }
-                self.stick = v;
-            }
-            None => self.stick = Vec2::ZERO,
-        }
+        self.pitch = match self.pitch_id.and_then(|id| pointers.iter().find(|p| p.id == id)) {
+            Some(p) => slide(l.pitch.y + l.pitch.h / 2.0 - p.pos.y, l.pitch.h / 2.0),
+            None => 0.0,
+        };
+        self.bank = match self.bank_id.and_then(|id| pointers.iter().find(|p| p.id == id)) {
+            Some(p) => slide(p.pos.x - (l.bank.x + l.bank.w / 2.0), l.bank.w / 2.0),
+            None => 0.0,
+        };
 
         out.throttle = self.throttle;
-        out.stick_x = self.stick.x as f64;
-        out.stick_y = self.stick.y as f64;
+        out.pitch = expo(self.pitch);
+        out.bank = expo(self.bank);
         out
     }
 }
@@ -206,7 +219,12 @@ pub struct Flags {
     pub crashed: bool,
 }
 
+fn backing(rect: Rect) {
+    draw_rectangle(rect.x, rect.y, rect.w, rect.h, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.8 });
+}
+
 fn button(rect: Rect, label: &str, active: bool, size: f32) {
+    backing(rect);
     if active {
         draw_rectangle(rect.x, rect.y, rect.w, rect.h, dim(GREEN, 0.25));
     }
@@ -222,22 +240,39 @@ fn button(rect: Rect, label: &str, active: bool, size: f32) {
 }
 
 pub fn draw_controls(l: &Layout, pad: &Touchpad, f: &Flags) {
-    let size = 3.6 * l.u;
+    let u = l.u;
+    let size = 3.6 * u;
+    let faint = dim(GREEN, 0.7);
 
     let t = l.throttle;
     let level = pad.throttle() as f32;
+    backing(t);
     draw_rectangle(t.x, t.y + t.h * (1.0 - level), t.w, t.h * level, dim(GREEN, 0.3));
     draw_rectangle_lines(t.x, t.y, t.w, t.h, 2.0, GREEN);
-    draw_line(t.x - l.u, t.y + t.h * (1.0 - level), t.x + t.w + l.u, t.y + t.h * (1.0 - level), 3.0, GREEN);
-    draw_text("THR", t.x, t.y - 1.5 * l.u, size, GREEN);
+    draw_line(t.x - u, t.y + t.h * (1.0 - level), t.x + t.w + u, t.y + t.h * (1.0 - level), 3.0, GREEN);
+    draw_text("THR", t.x, t.y - 1.5 * u, size, GREEN);
 
-    let c = l.stick_center;
-    let r = l.stick_radius;
-    draw_circle_lines(c.x, c.y, r, 2.0, dim(GREEN, 0.6));
-    draw_line(c.x - r, c.y, c.x + r, c.y, 1.0, dim(GREEN, 0.25));
-    draw_line(c.x, c.y - r, c.x, c.y + r, 1.0, dim(GREEN, 0.25));
-    let knob = c + pad.stick() * r;
-    draw_circle(knob.x, knob.y, 5.0 * l.u, dim(GREEN, 0.5));
+    let p = l.pitch;
+    let mid_y = p.y + p.h / 2.0;
+    backing(p);
+    draw_rectangle_lines(p.x, p.y, p.w, p.h, 2.0, GREEN);
+    draw_line(p.x, mid_y, p.x + p.w, mid_y, 1.0, dim(GREEN, 0.4));
+    let knob_y = mid_y - pad.pitch() as f32 * (p.h / 2.0) * 0.85;
+    draw_rectangle(p.x + 0.5 * u, knob_y - 3.5 * u, p.w - u, 7.0 * u, dim(GREEN, 0.55));
+    draw_text("UP", p.x + 2.5 * u, p.y + 4.5 * u, size, faint);
+    draw_text("DN", p.x + 2.5 * u, p.y + p.h - 1.5 * u, size, faint);
+    draw_text("PITCH", p.x - 2.0 * u, p.y - 1.5 * u, size, GREEN);
+
+    let b = l.bank;
+    let mid_x = b.x + b.w / 2.0;
+    backing(b);
+    draw_rectangle_lines(b.x, b.y, b.w, b.h, 2.0, GREEN);
+    draw_line(mid_x, b.y, mid_x, b.y + b.h, 1.0, dim(GREEN, 0.4));
+    let knob_x = mid_x + pad.bank() as f32 * (b.w / 2.0) * 0.85;
+    draw_rectangle(knob_x - 4.5 * u, b.y + 0.5 * u, 9.0 * u, b.h - u, dim(GREEN, 0.55));
+    draw_text("L", b.x + 1.5 * u, b.y + b.h / 2.0 + 1.3 * u, size, faint);
+    draw_text("R", b.x + b.w - 3.5 * u, b.y + b.h / 2.0 + 1.3 * u, size, faint);
+    draw_text("BANK", b.x, b.y - 1.5 * u, size, GREEN);
 
     button(l.gear, if f.gear_down { "GEAR DN" } else { "GEAR UP" }, f.gear_down, size);
     button(l.flaps, &format!("FLAPS {}", f.flaps), f.flaps > 0, size);

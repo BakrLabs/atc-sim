@@ -96,9 +96,9 @@ async fn main() {
         accumulator += (get_frame_time() as f64).min(0.1);
         while accumulator >= STEP {
             let (elevator, aileron) = if assist_on {
-                assist.controls(&plane, input.stick_x, input.stick_y, STEP)
+                assist.controls(&plane, input.bank, input.pitch, STEP)
             } else {
-                (input.stick_y, input.stick_x)
+                (input.pitch, input.bank)
             };
             let controls = Controls {
                 elevator,
