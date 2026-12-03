@@ -9,9 +9,11 @@ sim-core = { path = "../sim-core" }
 
 [profile.dev]
 opt-level = 3
+debug = false
 
 [package.metadata.android]
 package_name = "com.bakrlabs.atcsim"
+target_sdk_version = 30
 build_targets = ["aarch64-linux-android"]
 label = "ATC Sim"
 version_code = 2
