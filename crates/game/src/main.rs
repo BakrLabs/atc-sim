@@ -12,7 +12,6 @@ fn window_conf() -> Conf {
     Conf {
         window_title: "ATC Sim".to_owned(),
         high_dpi: true,
-        sample_count: 4,
         ..Default::default()
     }
 }
@@ -38,7 +37,7 @@ async fn main() {
     let mut last_trail = 0.0_f64;
 
     loop {
-        let (w, h) = (screen_width(), screen_height());
+        let (w, h) = (screen_width().max(1.0), screen_height().max(1.0));
         let layout = ui::Layout::new(w, h);
         let input = pad.update(&layout, &ui::pointers());
 
