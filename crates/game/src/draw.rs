@@ -1,11 +1,13 @@
 use macroquad::prelude::*;
 use sim_core::Aircraft;
 
-use crate::ui::{dim, AMBER, GREEN};
-use crate::world::Airport;
+use crate::terrain::Terrain;
+use crate::ui::{dim, AMBER, GREEN, NAV, TERRAIN};
+use crate::world::{Airport, NavKind, Navaid};
 
 const KT: f64 = 1.943_84;
 const FT: f64 = 3.280_84;
+const CELL_SIZES: [f64; 9] = [50.0, 100.0, 200.0, 400.0, 800.0, 1_600.0, 3_200.0, 6_400.0, 12_800.0];
 
 pub struct View {
     pub cam_east: f64,
@@ -20,6 +22,32 @@ impl View {
             self.center.x + (east - self.cam_east) as f32 * self.scale,
             self.center.y - (north - self.cam_north) as f32 * self.scale,
         )
+    }
+}
+
+fn polar(center: Vec2, degrees: f32, radius: f32) -> Vec2 {
+    let a = degrees.to_radians();
+    center + vec2(a.sin(), -a.cos()) * radius
+}
+
+fn dashed(a: Vec2, b: Vec2, dash: f32, gap: f32, thickness: f32, color: Color) {
+    let delta = b - a;
+    let length = delta.length();
+    if length < 1.0 {
+        return;
+    }
+    if length / (dash + gap) > 300.0 {
+        draw_line(a.x, a.y, b.x, b.y, thickness, color);
+        return;
+    }
+    let dir = delta / length;
+    let mut at = 0.0;
+    while at < length {
+        let end = (at + dash).min(length);
+        let p = a + dir * at;
+        let q = a + dir * end;
+        draw_line(p.x, p.y, q.x, q.y, thickness, color);
+        at += dash + gap;
     }
 }
 
@@ -38,14 +66,14 @@ pub fn grid(view: &View, w: f32, h: f32, u: f32) {
     let last = ((view.cam_east + reach_x) / step).ceil() as i64;
     for i in first..=last {
         let x = view.to_screen(i as f64 * step, 0.0).x;
-        draw_line(x, 0.0, x, h, 1.0, dim(GREEN, 0.12));
+        draw_line(x, 0.0, x, h, 1.0, dim(GREEN, 0.10));
     }
 
     let first = ((view.cam_north - reach_y) / step).floor() as i64;
     let last = ((view.cam_north + reach_y) / step).ceil() as i64;
     for j in first..=last {
         let y = view.to_screen(0.0, j as f64 * step).y;
-        draw_line(0.0, y, w, y, 1.0, dim(GREEN, 0.12));
+        draw_line(0.0, y, w, y, 1.0, dim(GREEN, 0.10));
     }
 
     draw_text(
@@ -55,6 +83,39 @@ pub fn grid(view: &View, w: f32, h: f32, u: f32) {
         3.2 * u,
         dim(GREEN, 0.6),
     );
+}
+
+pub fn terrain(view: &View, terrain: &Terrain, w: f32, h: f32, u: f32) {
+    let wanted = 2.5 * u as f64 / view.scale as f64;
+    let cell = CELL_SIZES.iter().copied().find(|c| *c >= wanted).unwrap_or(25_600.0);
+    let step = if view.scale > 0.05 {
+        100.0
+    } else if view.scale > 0.006 {
+        200.0
+    } else if view.scale > 0.003 {
+        400.0
+    } else {
+        1_000.0
+    };
+
+    let scale = view.scale as f64;
+    let west = view.cam_east - view.center.x as f64 / scale;
+    let east = view.cam_east + (w - view.center.x) as f64 / scale;
+    let north = view.cam_north + view.center.y as f64 / scale;
+    let south = view.cam_north - (h - view.center.y) as f64 / scale;
+
+    for seg in terrain.contours(west - cell, south - cell, east + cell, north + cell, cell, step) {
+        let a = view.to_screen(seg.a.0, seg.a.1);
+        let b = view.to_screen(seg.b.0, seg.b.1);
+        let (thickness, alpha) = if seg.level == 0 {
+            (2.0, 0.85)
+        } else if seg.level % 1000 == 0 {
+            (1.3, 0.40)
+        } else {
+            (1.0, 0.20)
+        };
+        draw_line(a.x, a.y, b.x, b.y, thickness, dim(TERRAIN, alpha));
+    }
 }
 
 fn outline(view: &View, airport: &Airport, points: &[(f64, f64)], thickness: f32, color: Color) {
@@ -74,6 +135,46 @@ fn outline(view: &View, airport: &Airport, points: &[(f64, f64)], thickness: f32
 
 fn designator(heading: f64) -> i32 {
     ((heading.to_degrees() / 10.0).round() as i32 + 35) % 36 + 1
+}
+
+pub fn route(view: &View, points: &[(f64, f64)], u: f32) {
+    for pair in points.windows(2) {
+        let a = view.to_screen(pair[0].0, pair[0].1);
+        let b = view.to_screen(pair[1].0, pair[1].1);
+        dashed(a, b, 3.0 * u, 2.0 * u, 1.0, dim(NAV, 0.35));
+    }
+}
+
+pub fn approach_lines(view: &View, list: &[Airport], u: f32) {
+    let nm = 1852.0;
+    for a in list {
+        let right = vec2(a.heading.cos() as f32, a.heading.sin() as f32);
+        for side in [-1.0_f64, 1.0] {
+            let start = side * a.length / 2.0;
+            let end = side * (a.length / 2.0 + 10.0 * nm);
+            let (e1, n1) = a.to_world(0.0, start);
+            let (e2, n2) = a.to_world(0.0, end);
+            dashed(
+                view.to_screen(e1, n1),
+                view.to_screen(e2, n2),
+                2.5 * u,
+                2.0 * u,
+                1.0,
+                dim(AMBER, 0.35),
+            );
+
+            if nm as f32 * view.scale < 6.0 {
+                continue;
+            }
+            for miles in 1..=10 {
+                let (te, tn) = a.to_world(0.0, side * (a.length / 2.0 + miles as f64 * nm));
+                let c = view.to_screen(te, tn);
+                let half = if miles % 5 == 0 { 1.8 * u } else { 1.0 * u };
+                let t = right * half;
+                draw_line(c.x - t.x, c.y - t.y, c.x + t.x, c.y + t.y, 1.0, dim(AMBER, 0.5));
+            }
+        }
+    }
 }
 
 pub fn airports(view: &View, list: &[Airport], u: f32) {
@@ -133,29 +234,112 @@ pub fn airports(view: &View, list: &[Airport], u: f32) {
     }
 }
 
+pub fn navaids(view: &View, list: &[Navaid], u: f32) {
+    for n in list {
+        let p = view.to_screen(n.east, n.north);
+        match n.kind {
+            NavKind::Waypoint => {
+                let r = 1.7 * u;
+                draw_triangle_lines(
+                    p + vec2(0.0, -r),
+                    p + vec2(-r * 0.9, r * 0.7),
+                    p + vec2(r * 0.9, r * 0.7),
+                    1.5,
+                    NAV,
+                );
+            }
+            NavKind::Vor => {
+                let r = 1.8 * u;
+                for i in 0..6 {
+                    let a = polar(p, i as f32 * 60.0, r);
+                    let b = polar(p, (i + 1) as f32 * 60.0, r);
+                    draw_line(a.x, a.y, b.x, b.y, 1.5, NAV);
+                }
+                draw_circle(p.x, p.y, 0.35 * u, NAV);
+            }
+        }
+        if view.scale > 0.004 {
+            draw_text(n.ident, p.x + 2.4 * u, p.y + 1.2 * u, 3.0 * u, dim(NAV, 0.8));
+        }
+    }
+}
+
 pub fn trail(view: &View, points: &[(f64, f64)], u: f32) {
     let n = points.len().max(1) as f32;
     for (i, &(east, north)) in points.iter().enumerate() {
         let p = view.to_screen(east, north);
-        draw_circle(p.x, p.y, 0.5 * u, dim(GREEN, 0.15 + 0.5 * i as f32 / n));
+        let age = i as f32 / n;
+        draw_circle(p.x, p.y, (0.3 + 0.4 * age) * u, dim(GREEN, 0.12 + 0.55 * age));
     }
+}
+
+fn compass(center: Vec2, heading_degrees: f32, u: f32) {
+    let radius = 20.0 * u;
+    draw_circle_lines(center.x, center.y, radius, 1.0, dim(GREEN, 0.25));
+    for i in 0..36 {
+        let degrees = i as f32 * 10.0;
+        let major = i % 3 == 0;
+        let len = if major { 3.0 * u } else { 1.5 * u };
+        let a = polar(center, degrees, radius - len);
+        let b = polar(center, degrees, radius);
+        draw_line(a.x, a.y, b.x, b.y, 1.0, dim(GREEN, if major { 0.6 } else { 0.35 }));
+        if major {
+            let label = match i {
+                0 => "N".to_string(),
+                9 => "E".to_string(),
+                18 => "S".to_string(),
+                27 => "W".to_string(),
+                _ => format!("{:02}", i),
+            };
+            let size = 2.8 * u;
+            let d = measure_text(&label, None, size as u16, 1.0);
+            let at = polar(center, degrees, radius + 3.2 * u);
+            draw_text(&label, at.x - d.width / 2.0, at.y + d.height / 2.0, size, dim(GREEN, 0.55));
+        }
+    }
+    let a = polar(center, heading_degrees, radius - 4.5 * u);
+    let b = polar(center, heading_degrees, radius + 0.5 * u);
+    draw_line(a.x, a.y, b.x, b.y, 3.0, GREEN);
 }
 
 pub fn plane(view: &View, plane: &Aircraft, u: f32) {
     let s = plane.state();
     let p = view.to_screen(s.east, s.north);
-    let h = s.heading as f32;
-    let forward = vec2(h.sin(), -h.cos());
-    let right = vec2(h.cos(), h.sin());
-    let size = 2.2 * u;
+    let heading = s.heading as f32;
+    let fwd = vec2(heading.sin(), -heading.cos());
+    let right = vec2(heading.cos(), heading.sin());
+    let ring = 20.0 * u;
 
-    let nose = p + forward * size * 1.5;
-    let left = p - forward * size - right * size * 0.8;
-    let rear = p - forward * size + right * size * 0.8;
-    draw_triangle(nose, left, rear, GREEN);
+    compass(p, heading.to_degrees(), u);
 
-    let tag = p + vec2(4.0 * u, -4.0 * u);
-    draw_line(p.x + 1.5 * u, p.y - 1.5 * u, tag.x, tag.y, 1.0, dim(GREEN, 0.7));
+    let reach = (s.speed * 60.0) as f32 * view.scale;
+    if s.speed > 2.0 && reach > ring + 4.0 * u {
+        dashed(p + fwd * ring, p + fwd * reach, 3.0 * u, 1.5 * u, 1.5, dim(GREEN, 0.6));
+        for k in 1..=4 {
+            let at = (s.speed * 15.0 * k as f64) as f32 * view.scale;
+            if at > ring + u {
+                let c = p + fwd * at;
+                let t = right * (0.8 * u);
+                draw_line(c.x - t.x, c.y - t.y, c.x + t.x, c.y + t.y, 1.5, GREEN);
+            }
+        }
+    }
+
+    let k = 2.4 * u;
+    let at = |r: f32, f: f32| p + right * (r * k) + fwd * (f * k);
+    draw_circle(p.x, p.y, k * 1.9, dim(GREEN, 0.10));
+    let nose = at(0.0, 1.7);
+    let tail = at(0.0, -1.5);
+    draw_line(nose.x, nose.y, tail.x, tail.y, 0.35 * k, GREEN);
+    for side in [-1.0_f32, 1.0] {
+        draw_triangle(at(0.0, 0.55), at(side * 1.75, -0.55), at(0.0, -0.1), GREEN);
+        draw_triangle(at(0.0, -1.0), at(side * 0.8, -1.6), at(0.0, -1.3), GREEN);
+    }
+
+    let diagonal = vec2(0.72, -0.72);
+    let tag = p + diagonal * (ring + 5.0 * u);
+    let from = p + diagonal * ring;
+    draw_line(from.x, from.y, tag.x, tag.y, 1.0, dim(GREEN, 0.7));
 
     let vs = plane.vertical_speed();
     let trend = if vs > 1.0 {

@@ -3,6 +3,8 @@ use sim_core::Aircraft;
 
 pub const GREEN: Color = Color { r: 0.25, g: 1.0, b: 0.45, a: 1.0 };
 pub const AMBER: Color = Color { r: 0.95, g: 0.68, b: 0.22, a: 1.0 };
+pub const NAV: Color = Color { r: 0.35, g: 0.70, b: 0.85, a: 1.0 };
+pub const TERRAIN: Color = Color { r: 0.32, g: 0.50, b: 0.56, a: 1.0 };
 pub const WARN: Color = Color { r: 1.0, g: 0.25, b: 0.2, a: 1.0 };
 
 const KT: f64 = 1.943_84;

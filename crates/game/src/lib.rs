@@ -1,5 +1,6 @@
 mod assist;
 mod draw;
+mod terrain;
 mod ui;
 mod world;
 
@@ -50,6 +51,9 @@ fn new_plane(airports: &[world::Airport]) -> Aircraft {
 #[macroquad::main(window_conf)]
 async fn main() {
     let airports = world::airports();
+    let terrain = terrain::Terrain::new(&airports);
+    let navaids = world::navaids();
+    let route = world::route();
     let mut plane = new_plane(&airports);
     let mut assist = assist::Assist::new();
     let mut pad = ui::Touchpad::new();
@@ -130,7 +134,11 @@ async fn main() {
             center: vec2(w * 0.5, h * 0.42),
         };
         draw::grid(&view, w, h, layout.u);
+        draw::terrain(&view, &terrain, w, h, layout.u);
+        draw::route(&view, &route, layout.u);
+        draw::approach_lines(&view, &airports, layout.u);
         draw::airports(&view, &airports, layout.u);
+        draw::navaids(&view, &navaids, layout.u);
         draw::trail(&view, &trail, layout.u);
         draw::plane(&view, &plane, layout.u);
 
