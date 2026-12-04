@@ -101,3 +101,7 @@ pub fn route() -> Vec<(f64, f64)> {
         (24_000.0, 16_000.0),
     ]
 }
+
+pub fn designator(heading: f64) -> i32 {
+    ((heading.to_degrees() / 10.0).round() as i32 + 35) % 36 + 1
+}

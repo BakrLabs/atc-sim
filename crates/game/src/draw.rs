@@ -3,7 +3,7 @@ use sim_core::Aircraft;
 
 use crate::terrain::Terrain;
 use crate::ui::{dim, AMBER, GREEN, NAV, TERRAIN};
-use crate::world::{Airport, NavKind, Navaid};
+use crate::world::{designator, Airport, NavKind, Navaid};
 
 const KT: f64 = 1.943_84;
 const FT: f64 = 3.280_84;
@@ -88,15 +88,14 @@ pub fn grid(view: &View, w: f32, h: f32, u: f32) {
 pub fn terrain(view: &View, terrain: &Terrain, w: f32, h: f32, u: f32) {
     let wanted = 2.5 * u as f64 / view.scale as f64;
     let cell = CELL_SIZES.iter().copied().find(|c| *c >= wanted).unwrap_or(25_600.0);
-    let step = if view.scale > 0.05 {
-        100.0
-    } else if view.scale > 0.006 {
-        200.0
+    let step = if view.scale > 0.006 {
+        300.0
     } else if view.scale > 0.003 {
-        400.0
+        600.0
     } else {
         1_000.0
     };
+    let index_every = step as i32 * 3;
 
     let scale = view.scale as f64;
     let west = view.cam_east - view.center.x as f64 / scale;
@@ -108,11 +107,11 @@ pub fn terrain(view: &View, terrain: &Terrain, w: f32, h: f32, u: f32) {
         let a = view.to_screen(seg.a.0, seg.a.1);
         let b = view.to_screen(seg.b.0, seg.b.1);
         let (thickness, alpha) = if seg.level == 0 {
-            (2.0, 0.85)
-        } else if seg.level % 1000 == 0 {
-            (1.3, 0.40)
+            (1.8, 0.80)
+        } else if seg.level % index_every == 0 {
+            (1.2, 0.30)
         } else {
-            (1.0, 0.20)
+            (1.0, 0.15)
         };
         draw_line(a.x, a.y, b.x, b.y, thickness, dim(TERRAIN, alpha));
     }
@@ -131,10 +130,6 @@ fn outline(view: &View, airport: &Airport, points: &[(f64, f64)], thickness: f32
         let b = screen[(i + 1) % screen.len()];
         draw_line(a.x, a.y, b.x, b.y, thickness, color);
     }
-}
-
-fn designator(heading: f64) -> i32 {
-    ((heading.to_degrees() / 10.0).round() as i32 + 35) % 36 + 1
 }
 
 pub fn route(view: &View, points: &[(f64, f64)], u: f32) {
@@ -327,16 +322,23 @@ pub fn plane(view: &View, plane: &Aircraft, u: f32) {
 
     let k = 2.4 * u;
     let at = |r: f32, f: f32| p + right * (r * k) + fwd * (f * k);
-    draw_circle(p.x, p.y, k * 1.9, dim(GREEN, 0.10));
-    let nose = at(0.0, 1.7);
-    let tail = at(0.0, -1.5);
-    draw_line(nose.x, nose.y, tail.x, tail.y, 0.35 * k, GREEN);
+    let body = [
+        at(0.0, 1.8),
+        at(0.28, 1.0),
+        at(0.22, -1.2),
+        at(0.0, -1.7),
+        at(-0.22, -1.2),
+        at(-0.28, 1.0),
+    ];
+    for i in 0..body.len() {
+        draw_triangle(p, body[i], body[(i + 1) % body.len()], GREEN);
+    }
     for side in [-1.0_f32, 1.0] {
         draw_triangle(at(0.0, 0.55), at(side * 1.75, -0.55), at(0.0, -0.1), GREEN);
         draw_triangle(at(0.0, -1.0), at(side * 0.8, -1.6), at(0.0, -1.3), GREEN);
     }
 
-    let diagonal = vec2(0.72, -0.72);
+    let diagonal = vec2(0.72, 0.72);
     let tag = p + diagonal * (ring + 5.0 * u);
     let from = p + diagonal * ring;
     draw_line(from.x, from.y, tag.x, tag.y, 1.0, dim(GREEN, 0.7));

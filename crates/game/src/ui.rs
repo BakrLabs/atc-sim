@@ -1,6 +1,8 @@
 use macroquad::prelude::*;
 use sim_core::Aircraft;
 
+use crate::ils::{Landing, Reading};
+
 pub const GREEN: Color = Color { r: 0.25, g: 1.0, b: 0.45, a: 1.0 };
 pub const AMBER: Color = Color { r: 0.95, g: 0.68, b: 0.22, a: 1.0 };
 pub const NAV: Color = Color { r: 0.35, g: 0.70, b: 0.85, a: 1.0 };
@@ -56,6 +58,8 @@ pub struct Layout {
     pub flaps: Rect,
     pub brake: Rect,
     pub assist: Rect,
+    pub appr: Rect,
+    pub trim: Rect,
     pub zoom_in: Rect,
     pub zoom_out: Rect,
     pub reset: Rect,
@@ -88,6 +92,8 @@ impl Layout {
             flaps: slot(1.0),
             brake: slot(2.0),
             assist: slot(3.0),
+            appr: slot(4.0),
+            trim: slot(5.0),
             zoom_in,
             zoom_out,
             reset,
@@ -116,6 +122,8 @@ pub struct Inputs {
     pub gear: bool,
     pub flaps: bool,
     pub assist: bool,
+    pub appr: bool,
+    pub trim: bool,
     pub zoom_in: bool,
     pub zoom_out: bool,
     pub reset: bool,
@@ -182,6 +190,8 @@ impl Touchpad {
                     out.gear |= l.gear.contains(p.pos);
                     out.flaps |= l.flaps.contains(p.pos);
                     out.assist |= l.assist.contains(p.pos);
+                    out.appr |= l.appr.contains(p.pos);
+                    out.trim |= l.trim.contains(p.pos);
                     out.zoom_in |= l.zoom_in.contains(p.pos);
                     out.zoom_out |= l.zoom_out.contains(p.pos);
                     out.reset |= l.reset.contains(p.pos);
@@ -217,6 +227,7 @@ pub struct Flags {
     pub gear_down: bool,
     pub flaps: usize,
     pub assist: bool,
+    pub approach: bool,
     pub braking: bool,
     pub crashed: bool,
 }
@@ -280,41 +291,24 @@ pub fn draw_controls(l: &Layout, pad: &Touchpad, f: &Flags) {
     button(l.flaps, &format!("FLAPS {}", f.flaps), f.flaps > 0, size);
     button(l.brake, "BRAKE", f.braking, size);
     button(l.assist, if f.assist { "ASSIST" } else { "RAW" }, f.assist, size);
+    button(l.appr, "APPR", f.approach, size);
+    button(l.trim, "TRIM", false, size);
     button(l.zoom_in, "+", false, size);
     button(l.zoom_out, "-", false, size);
     button(l.reset, "RST", f.crashed, size);
 }
 
-fn sink_rating(fpm: f64) -> &'static str {
-    if fpm < 150.0 {
-        "GREASER"
-    } else if fpm < 300.0 {
-        "SMOOTH"
-    } else if fpm < 500.0 {
-        "FIRM"
-    } else {
-        "HARD"
-    }
-}
-
-pub fn banner_text(plane: &Aircraft) -> Option<String> {
+pub fn banner_lines(plane: &Aircraft, landing: Option<&Landing>) -> Vec<String> {
     if plane.crashed() {
-        return Some("CRASHED  -  TAP RST".to_string());
+        return vec!["CRASHED  -  TAP RST".to_string()];
     }
-    let td = plane.touchdown()?;
-    if plane.time() - td.time > 8.0 {
-        return None;
+    match (plane.touchdown(), landing) {
+        (Some(td), Some(report)) if plane.time() - td.time < 12.0 => report.lines.clone(),
+        _ => Vec::new(),
     }
-    let fpm = td.sink_rate * 196.85;
-    Some(format!(
-        "TOUCHDOWN  {}  {:.0} FPM  {:.0} KT",
-        sink_rating(fpm),
-        fpm,
-        td.ground_speed * KT
-    ))
 }
 
-pub fn draw_hud(l: &Layout, plane: &Aircraft, assist: bool, banner: Option<&str>) {
+pub fn draw_hud(l: &Layout, plane: &Aircraft, assist_text: &str, banner: &[String]) {
     let s = plane.state();
     let size = 4.0 * l.u;
     let step = 5.2 * l.u;
@@ -341,8 +335,8 @@ pub fn draw_hud(l: &Layout, plane: &Aircraft, assist: bool, banner: Option<&str>
             s.altitude * FT
         ),
         format!("VS {:+05.0} FPM   HDG {:03}", plane.vertical_speed() * FT * 60.0, heading),
-        format!("GEAR {}   FLAPS {}   {}", gear, flaps, if assist { "ASSIST" } else { "RAW" }),
-        format!("FUEL {:03.0} KG", plane.fuel()),
+        format!("GEAR {}   FLAPS {}", gear, flaps),
+        format!("FUEL {:03.0} KG   {}", plane.fuel(), assist_text),
     ];
     for (i, text) in lines.iter().enumerate() {
         draw_text(text, x, y + step * i as f32, size, GREEN);
@@ -353,8 +347,93 @@ pub fn draw_hud(l: &Layout, plane: &Aircraft, assist: bool, banner: Option<&str>
         draw_text("STALL", (l.w - d.width) / 2.0, 14.0 * l.u, 8.0 * l.u, WARN);
     }
 
-    if let Some(text) = banner {
-        let d = measure_text(text, None, (4.5 * l.u) as u16, 1.0);
-        draw_text(text, (l.w - d.width) / 2.0, l.h * 0.2, 4.5 * l.u, AMBER);
+    for (i, text) in banner.iter().enumerate() {
+        let size = 4.2 * l.u;
+        let d = measure_text(text, None, size as u16, 1.0);
+        draw_text(text, (l.w - d.width) / 2.0, l.h * 0.2 + i as f32 * 5.5 * l.u, size, AMBER);
+    }
+}
+
+pub fn draw_ils(l: &Layout, reading: Option<&Reading>, name: &str, loc_on: bool, gs_on: bool) {
+    let Some(r) = reading else { return };
+    let u = l.u;
+    let size = 3.2 * u;
+    let side = 28.0 * u;
+    let x = (l.w * 0.5 + 22.0 * u).min(l.gear.x - 4.0 * u - side);
+    let y = 12.0 * u;
+    let c = vec2(x + side / 2.0, y + side / 2.0);
+    let spacing = 5.0 * u;
+
+    draw_text(
+        &format!("ILS {}  {:.1} NM", name, r.distance() / 1852.0),
+        x - 2.0 * u,
+        y - 1.5 * u,
+        size,
+        AMBER,
+    );
+    backing(Rect::new(x, y, side, side));
+    draw_rectangle_lines(x, y, side, side, 2.0, dim(AMBER, 0.8));
+    draw_line(c.x - side / 2.0, c.y, c.x + side / 2.0, c.y, 1.0, dim(AMBER, 0.25));
+    draw_line(c.x, c.y - side / 2.0, c.x, c.y + side / 2.0, 1.0, dim(AMBER, 0.25));
+    for k in [-2.0_f32, -1.0, 1.0, 2.0] {
+        draw_circle(c.x + k * spacing, c.y, 0.5 * u, dim(AMBER, 0.8));
+        draw_circle(c.x, c.y + k * spacing, 0.5 * u, dim(AMBER, 0.8));
+    }
+
+    let half = side / 2.0 - u;
+    let loc_x = (-(r.loc / 2.5)).clamp(-1.0, 1.0) as f32 * 2.0 * spacing;
+    draw_line(c.x + loc_x, c.y - half, c.x + loc_x, c.y + half, 3.0, AMBER);
+    match r.gs {
+        Some(dev) => {
+            let gs_y = (dev / 0.7).clamp(-1.0, 1.0) as f32 * 2.0 * spacing;
+            draw_line(c.x - half, c.y + gs_y, c.x + half, c.y + gs_y, 3.0, AMBER);
+        }
+        None => {
+            draw_text("NO GS", x + 1.5 * u, y + side - 1.5 * u, size, WARN);
+        }
+    }
+
+    let off = dim(AMBER, 0.5);
+    draw_text("LOC", x, y + side + 4.0 * u, size, if loc_on { GREEN } else { off });
+    draw_text("GS", x + 10.0 * u, y + side + 4.0 * u, size, if gs_on { GREEN } else { off });
+}
+
+pub fn draw_profile(l: &Layout, plane: &Aircraft, reading: Option<&Reading>) {
+    let Some(r) = reading else { return };
+    let u = l.u;
+    let left = l.bank.x + l.bank.w + 4.0 * u;
+    let width = l.gear.x - 4.0 * u - left;
+    if width < 25.0 * u {
+        return;
+    }
+    let rect = Rect::new(left, l.h - 34.0 * u, width, 24.0 * u);
+    backing(rect);
+    draw_rectangle_lines(rect.x, rect.y, rect.w, rect.h, 1.5, dim(AMBER, 0.6));
+    draw_text("PROFILE", rect.x + u, rect.y - u, 2.8 * u, dim(AMBER, 0.8));
+
+    let range = 18_520.0_f64;
+    let top = 1_100.0_f64;
+    let at = |distance: f64, altitude: f64| {
+        vec2(
+            rect.x + rect.w * (1.0 - (distance / range).clamp(0.0, 1.0)) as f32,
+            rect.y + rect.h * (1.0 - (altitude / top).clamp(0.0, 1.0)) as f32,
+        )
+    };
+
+    let slope = 3.0_f64.to_radians().tan();
+    let far = at(range, (range + 300.0) * slope);
+    let near = at(0.0, 300.0 * slope);
+    draw_line(far.x, far.y, near.x, near.y, 1.5, dim(AMBER, 0.8));
+
+    for miles in [0.0_f64, 5.0, 10.0] {
+        let p = at(miles * 1852.0, 0.0);
+        draw_line(p.x, p.y, p.x, p.y - 1.5 * u, 1.0, dim(AMBER, 0.6));
+        draw_text(&format!("{:.0}", miles), p.x - 1.0 * u, rect.y + rect.h + 3.0 * u, 2.6 * u, dim(AMBER, 0.7));
+    }
+
+    let distance = r.distance();
+    if distance > -300.0 && distance < range * 1.05 {
+        let p = at(distance, plane.state().altitude);
+        draw_circle(p.x, p.y, 1.2 * u, GREEN);
     }
 }

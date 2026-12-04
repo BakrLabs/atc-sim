@@ -11,8 +11,8 @@ android {
         applicationId = "com.bakrlabs.atcsim"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 7
+        versionName = "0.6"
         ndk {
             abiFilters += "arm64-v8a"
         }

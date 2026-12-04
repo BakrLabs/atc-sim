@@ -39,11 +39,15 @@ fn value_noise(x: f64, y: f64) -> f64 {
     near + (far - near) * sy
 }
 
+fn smooth(t: f64) -> f64 {
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn fbm(mut x: f64, mut y: f64) -> f64 {
     let mut sum = 0.0;
     let mut amplitude = 0.5;
     let mut total = 0.0;
-    for _ in 0..5 {
+    for _ in 0..3 {
         sum += amplitude * value_noise(x, y);
         total += amplitude;
         amplitude *= 0.5;
@@ -64,13 +68,14 @@ impl Terrain {
     }
 
     pub fn elevation(&self, east: f64, north: f64) -> f64 {
-        let base = fbm(east / 10_000.0, north / 10_000.0);
-        let mut height = (base - 0.52) * 4000.0;
+        let base = fbm(east / 16_000.0, north / 16_000.0);
+        let mut height = (base - 0.52) * 3600.0;
         for pad in &self.pads {
             let distance = ((east - pad.east).powi(2) + (north - pad.north).powi(2)).sqrt();
-            let t = 1.0 - ((distance - 1_800.0) / 4_000.0).clamp(0.0, 1.0);
-            let weight = t * t * (3.0 - 2.0 * t);
-            height = height * (1.0 - weight) + pad.elevation * weight;
+            let plains = smooth(1.0 - ((distance - 7_000.0) / 10_000.0).clamp(0.0, 1.0));
+            height = height * (1.0 - plains) + height.clamp(60.0, 500.0) * plains;
+            let flat = smooth(1.0 - ((distance - 1_800.0) / 4_000.0).clamp(0.0, 1.0));
+            height = height * (1.0 - flat) + pad.elevation * flat;
         }
         height
     }

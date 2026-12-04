@@ -1,5 +1,6 @@
 mod assist;
 mod draw;
+mod ils;
 mod terrain;
 mod ui;
 mod world;
@@ -54,11 +55,15 @@ async fn main() {
     let terrain = terrain::Terrain::new(&airports);
     let navaids = world::navaids();
     let route = world::route();
+    let ends = ils::runway_ends(&airports);
     let mut plane = new_plane(&airports);
     let mut assist = assist::Assist::new();
     let mut pad = ui::Touchpad::new();
 
     let mut assist_on = true;
+    let mut trim = 0.0_f64;
+    let mut landing: Option<ils::Landing> = None;
+    let mut last_touchdown = -1.0_f64;
     let mut gear_down = true;
     let mut flaps = 0usize;
     let mut scale = 0.12_f32;
@@ -79,6 +84,9 @@ async fn main() {
             flaps = 0;
             trail.clear();
             last_trail = 0.0;
+            trim = 0.0;
+            landing = None;
+            last_touchdown = -1.0;
         }
         if input.gear && !plane.is_on_ground() {
             gear_down = !gear_down;
@@ -89,6 +97,17 @@ async fn main() {
         if input.assist {
             assist_on = !assist_on;
             assist.reset();
+            if !assist_on {
+                let s = plane.state();
+                trim = plane.trim_elevator(s.speed.max(20.0), s.altitude);
+            }
+        }
+        if input.trim {
+            let s = plane.state();
+            trim = plane.trim_elevator(s.speed.max(20.0), s.altitude);
+        }
+        if input.appr && assist_on {
+            assist.toggle_approach();
         }
         if input.zoom_in {
             scale = (scale * 1.5).min(0.6);
@@ -97,12 +116,14 @@ async fn main() {
             scale = (scale / 1.5).max(0.002);
         }
 
+        let reading = ils::select(&ends, &plane);
+
         accumulator += (get_frame_time() as f64).min(0.1);
         while accumulator >= STEP {
             let (elevator, aileron) = if assist_on {
-                assist.controls(&plane, input.bank, input.pitch, STEP)
+                assist.controls(&plane, input.bank, input.pitch, reading.as_ref(), STEP)
             } else {
-                (input.pitch, input.bank)
+                ((trim + input.pitch * 0.5).clamp(-1.0, 1.0), input.bank)
             };
             let controls = Controls {
                 elevator,
@@ -114,6 +135,13 @@ async fn main() {
             };
             plane.step(&controls, STEP);
             accumulator -= STEP;
+        }
+
+        if let Some(td) = plane.touchdown() {
+            if td.time != last_touchdown {
+                last_touchdown = td.time;
+                landing = Some(ils::score(&td, &ends));
+            }
         }
 
         if plane.time() - last_trail > 1.5 {
@@ -142,12 +170,19 @@ async fn main() {
         draw::trail(&view, &trail, layout.u);
         draw::plane(&view, &plane, layout.u);
 
-        let banner = ui::banner_text(&plane);
-        ui::draw_hud(&layout, &plane, assist_on, banner.as_deref());
+        let banner = ui::banner_lines(&plane, landing.as_ref());
+        let assist_text = if assist_on { assist.status() } else { "RAW".to_string() };
+        ui::draw_hud(&layout, &plane, &assist_text, &banner);
+
+        let name = reading.map(|r| ends[r.end].name.as_str()).unwrap_or("");
+        ui::draw_ils(&layout, reading.as_ref(), name, assist.loc_captured(), assist.gs_captured());
+        ui::draw_profile(&layout, &plane, reading.as_ref());
+
         let flags = ui::Flags {
             gear_down,
             flaps,
             assist: assist_on,
+            approach: assist.armed(),
             braking: input.brake,
             crashed: plane.crashed(),
         };
