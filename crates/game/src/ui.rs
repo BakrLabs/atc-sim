@@ -62,6 +62,7 @@ pub struct Layout {
     pub trim: Rect,
     pub zoom_in: Rect,
     pub zoom_out: Rect,
+    pub spawn: Rect,
     pub reset: Rect,
 }
 
@@ -80,6 +81,7 @@ impl Layout {
         let reset = Rect::new(w - 18.0 * u, 2.0 * u, 14.0 * u, 7.0 * u);
         let zoom_out = Rect::new(reset.x - 12.0 * u, 2.0 * u, 10.0 * u, 7.0 * u);
         let zoom_in = Rect::new(zoom_out.x - 12.0 * u, 2.0 * u, 10.0 * u, 7.0 * u);
+        let spawn = Rect::new(zoom_in.x - 28.0 * u, 2.0 * u, 26.0 * u, 7.0 * u);
 
         Self {
             w,
@@ -96,6 +98,7 @@ impl Layout {
             trim: slot(5.0),
             zoom_in,
             zoom_out,
+            spawn,
             reset,
         }
     }
@@ -126,6 +129,7 @@ pub struct Inputs {
     pub trim: bool,
     pub zoom_in: bool,
     pub zoom_out: bool,
+    pub spawn: bool,
     pub reset: bool,
 }
 
@@ -194,6 +198,7 @@ impl Touchpad {
                     out.trim |= l.trim.contains(p.pos);
                     out.zoom_in |= l.zoom_in.contains(p.pos);
                     out.zoom_out |= l.zoom_out.contains(p.pos);
+                    out.spawn |= l.spawn.contains(p.pos);
                     out.reset |= l.reset.contains(p.pos);
                 }
             }
@@ -229,6 +234,7 @@ pub struct Flags {
     pub assist: bool,
     pub approach: bool,
     pub braking: bool,
+    pub gate_start: bool,
     pub crashed: bool,
 }
 
@@ -295,6 +301,7 @@ pub fn draw_controls(l: &Layout, pad: &Touchpad, f: &Flags) {
     button(l.trim, "TRIM", false, size);
     button(l.zoom_in, "+", false, size);
     button(l.zoom_out, "-", false, size);
+    button(l.spawn, if f.gate_start { "START GATE" } else { "START RWY" }, false, size);
     button(l.reset, "RST", f.crashed, size);
 }
 

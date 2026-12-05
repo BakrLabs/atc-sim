@@ -58,6 +58,7 @@ pub struct Controls {
     pub aileron: f64,
     pub throttle: f64,
     pub brake: f64,
+    pub steer: f64,
     pub flaps: usize,
     pub gear_down: bool,
 }
@@ -69,6 +70,7 @@ impl Default for Controls {
             aileron: 0.0,
             throttle: 0.0,
             brake: 0.0,
+            steer: 0.0,
             flaps: 0,
             gear_down: true,
         }
@@ -82,6 +84,7 @@ impl Controls {
             aileron: self.aileron.clamp(-1.0, 1.0),
             throttle: self.throttle.clamp(0.0, 1.0),
             brake: self.brake.clamp(0.0, 1.0),
+            steer: self.steer.clamp(-1.0, 1.0),
             ..*self
         }
     }
@@ -467,10 +470,14 @@ impl Aircraft {
             pitch_rate = pitch_rate.min(0.0);
         }
 
+        let steer_angle = c.steer * self.def.max_steer / (1.0 + (speed / 6.0).powi(3));
+        let heading = (s.heading + speed * steer_angle.tan() / self.def.wheelbase * dt).rem_euclid(2.0 * PI);
+
         self.state = State {
             east: s.east + speed * s.heading.sin() * dt,
             north: s.north + speed * s.heading.cos() * dt,
             speed,
+            heading,
             pitch,
             pitch_rate,
             ..s

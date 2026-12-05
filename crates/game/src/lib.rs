@@ -1,6 +1,7 @@
 mod assist;
 mod draw;
 mod ils;
+mod taxi;
 mod terrain;
 mod ui;
 mod world;
@@ -44,9 +45,18 @@ fn window_conf() -> Conf {
     }
 }
 
-fn new_plane(airports: &[world::Airport]) -> Aircraft {
-    let (east, north, heading) = airports[0].spawn();
+fn new_plane(airports: &[world::Airport], gate: bool) -> Aircraft {
+    let (east, north, heading) = if gate { airports[0].gate_spawn() } else { airports[0].spawn() };
     Aircraft::on_runway(AircraftDef::trainer(), east, north, heading)
+}
+
+fn begin_session(airports: &[world::Airport], gate: bool) -> (Aircraft, taxi::Taxi) {
+    let plane = new_plane(airports, gate);
+    let mut taxi = taxi::Taxi::new();
+    if gate {
+        taxi.start_taxi_out(airports, &plane, 0);
+    }
+    (plane, taxi)
 }
 
 #[macroquad::main(window_conf)]
@@ -56,7 +66,10 @@ async fn main() {
     let navaids = world::navaids();
     let route = world::route();
     let ends = ils::runway_ends(&airports);
-    let mut plane = new_plane(&airports);
+    let (mut plane, mut taxi) = begin_session(&airports, false);
+    let mut spawn_gate = false;
+    let mut last_phase = taxi::Phase::Flight;
+    let mut zoom_target: Option<f32> = None;
     let mut assist = assist::Assist::new();
     let mut pad = ui::Touchpad::new();
 
@@ -77,7 +90,10 @@ async fn main() {
         let input = pad.update(&layout, &ui::pointers());
 
         if input.reset {
-            plane = new_plane(&airports);
+            let session = begin_session(&airports, spawn_gate);
+            plane = session.0;
+            taxi = session.1;
+            last_phase = taxi::Phase::Flight;
             assist.reset();
             pad.set_throttle(0.0);
             gear_down = true;
@@ -109,14 +125,19 @@ async fn main() {
         if input.appr && assist_on {
             assist.toggle_approach();
         }
+        if input.spawn {
+            spawn_gate = !spawn_gate;
+        }
         if input.zoom_in {
-            scale = (scale * 1.5).min(0.6);
+            scale = (scale * 1.5).min(1.5);
+            zoom_target = None;
         }
         if input.zoom_out {
             scale = (scale / 1.5).max(0.002);
+            zoom_target = None;
         }
 
-        let reading = ils::select(&ends, &plane);
+        let reading = if taxi.governed() { None } else { ils::select(&ends, &plane) };
 
         accumulator += (get_frame_time() as f64).min(0.1);
         while accumulator >= STEP {
@@ -125,11 +146,17 @@ async fn main() {
             } else {
                 ((trim + input.pitch * 0.5).clamp(-1.0, 1.0), input.bank)
             };
+            let drive = if taxi.governed() && plane.is_on_ground() {
+                Some(taxi::governor(plane.state().speed, input.throttle))
+            } else {
+                None
+            };
             let controls = Controls {
                 elevator,
                 aileron,
-                throttle: input.throttle,
-                brake: if input.brake { 1.0 } else { 0.0 },
+                throttle: drive.as_ref().map_or(input.throttle, |d| d.throttle),
+                brake: if input.brake { 1.0 } else { drive.as_ref().map_or(0.0, |d| d.brake) },
+                steer: input.bank,
                 flaps,
                 gear_down,
             };
@@ -141,6 +168,24 @@ async fn main() {
             if td.time != last_touchdown {
                 last_touchdown = td.time;
                 landing = Some(ils::score(&td, &ends));
+            }
+        }
+
+        let landing_points = landing.as_ref().map_or(0, |l| l.points);
+        taxi.update(&plane, &airports, landing_points, get_frame_time() as f64);
+        if taxi.phase != last_phase {
+            zoom_target = match taxi.phase {
+                taxi::Phase::TaxiIn | taxi::Phase::TaxiOut => Some(0.7),
+                taxi::Phase::Takeoff => Some(0.25),
+                _ => None,
+            };
+            last_phase = taxi.phase;
+        }
+        if let Some(target) = zoom_target {
+            let blend = (get_frame_time() * 4.0).min(1.0);
+            scale *= (target / scale).powf(blend);
+            if (scale / target - 1.0).abs() < 0.01 {
+                zoom_target = None;
             }
         }
 
@@ -164,13 +209,20 @@ async fn main() {
         draw::grid(&view, w, h, layout.u);
         draw::terrain(&view, &terrain, w, h, layout.u);
         draw::route(&view, &route, layout.u);
+        draw::taxi_layout(&view, &airports, &taxi.route_points(&airports), layout.u);
         draw::approach_lines(&view, &airports, layout.u);
         draw::airports(&view, &airports, layout.u);
         draw::navaids(&view, &navaids, layout.u);
         draw::trail(&view, &trail, layout.u);
         draw::plane(&view, &plane, layout.u);
 
-        let banner = ui::banner_lines(&plane, landing.as_ref());
+        let mut banner = ui::banner_lines(&plane, landing.as_ref());
+        if taxi.phase != taxi::Phase::Flight && !plane.crashed() {
+            let lines = taxi.banner();
+            if !lines.is_empty() {
+                banner = lines;
+            }
+        }
         let assist_text = if assist_on { assist.status() } else { "RAW".to_string() };
         ui::draw_hud(&layout, &plane, &assist_text, &banner);
 
@@ -184,6 +236,7 @@ async fn main() {
             assist: assist_on,
             approach: assist.armed(),
             braking: input.brake,
+            gate_start: spawn_gate,
             crashed: plane.crashed(),
         };
         ui::draw_controls(&layout, &pad, &flags);

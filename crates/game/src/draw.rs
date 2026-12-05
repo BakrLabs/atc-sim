@@ -172,6 +172,79 @@ pub fn approach_lines(view: &View, list: &[Airport], u: f32) {
     }
 }
 
+pub fn taxi_layout(view: &View, list: &[Airport], route: &[(f64, f64)], u: f32) {
+    if view.scale < 0.05 {
+        return;
+    }
+    for a in list {
+        let points: Vec<Vec2> = a
+            .net
+            .nodes
+            .iter()
+            .map(|n| {
+                let (e, nn) = a.to_world(n.right, n.forward);
+                view.to_screen(e, nn)
+            })
+            .collect();
+
+        let width = (22.0 * view.scale).max(2.0);
+        for edge in &a.net.edges {
+            if edge.name == "RWY" {
+                continue;
+            }
+            let (p, q) = (points[edge.a], points[edge.b]);
+            draw_line(p.x, p.y, q.x, q.y, width, dim(AMBER, 0.10));
+            if view.scale > 0.2 {
+                dashed(p, q, 2.5 * u, 2.0 * u, 1.0, dim(AMBER, 0.55));
+            } else {
+                draw_line(p.x, p.y, q.x, q.y, 1.0, dim(AMBER, 0.45));
+            }
+            if view.scale > 0.2 && edge.name != "G" {
+                let mid = (p + q) / 2.0;
+                draw_text(edge.name, mid.x + 1.5 * u, mid.y - 1.5 * u, 3.6 * u, AMBER);
+            }
+        }
+
+        for &hold in &a.net.holds {
+            let node = &a.net.nodes[hold];
+            let (e1, n1) = a.to_world(node.right, node.forward - 14.0);
+            let (e2, n2) = a.to_world(node.right, node.forward + 14.0);
+            let (p, q) = (view.to_screen(e1, n1), view.to_screen(e2, n2));
+            draw_line(p.x, p.y, q.x, q.y, 3.0, AMBER);
+        }
+
+        for gate in &a.net.gates {
+            let p = points[gate.node];
+            draw_circle_lines(p.x, p.y, 1.3 * u, 1.5, AMBER);
+            if view.scale > 0.2 {
+                draw_text(&gate.name, p.x + 2.0 * u, p.y + 1.0 * u, 3.4 * u, AMBER);
+            }
+        }
+
+        let [right_min, forward_min, right_max, forward_max] = a.net.apron;
+        outline(
+            view,
+            a,
+            &[
+                (right_min, forward_min),
+                (right_max, forward_min),
+                (right_max, forward_max),
+                (right_min, forward_max),
+            ],
+            1.0,
+            dim(AMBER, 0.35),
+        );
+    }
+
+    let line: Vec<Vec2> = route.iter().map(|&(e, n)| view.to_screen(e, n)).collect();
+    for pair in line.windows(2) {
+        dashed(pair[0], pair[1], 4.0 * u, 2.0 * u, 2.5, GREEN);
+    }
+    if let Some(end) = line.last() {
+        draw_circle_lines(end.x, end.y, 2.5 * u, 2.0, GREEN);
+    }
+}
+
 pub fn airports(view: &View, list: &[Airport], u: f32) {
     for a in list {
         let marker = view.to_screen(a.east, a.north);

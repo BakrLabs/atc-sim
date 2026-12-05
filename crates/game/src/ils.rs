@@ -34,6 +34,7 @@ impl Reading {
 }
 
 pub struct Landing {
+    pub points: u32,
     pub lines: Vec<String>,
 }
 
@@ -110,7 +111,7 @@ pub fn score(td: &Touchdown, ends: &[RunwayEnd]) -> Landing {
         }
     }
     let Some((end, along, offset)) = found else {
-        return Landing { lines: vec!["TOUCHDOWN OFF RUNWAY  0/100".to_string()] };
+        return Landing { points: 0, lines: vec!["TOUCHDOWN OFF RUNWAY  0/100".to_string()] };
     };
 
     let fpm = td.sink_rate * 196.85;
@@ -157,6 +158,7 @@ pub fn score(td: &Touchdown, ends: &[RunwayEnd]) -> Landing {
         _ => "ROUGH",
     };
     Landing {
+        points: total as u32,
         lines: vec![
             format!("{}  {}/100  {}", end.name, total, grade),
             format!(

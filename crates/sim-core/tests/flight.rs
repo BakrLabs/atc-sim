@@ -133,3 +133,30 @@ fn gear_up_landing_is_a_crash() {
     assert!(plane.touchdown().is_some());
     assert!(plane.crashed());
 }
+
+#[test]
+fn steering_turns_a_rolling_aircraft() {
+    let mut plane = Aircraft::on_runway(AircraftDef::trainer(), 0.0, 0.0, 0.0);
+    let roll = Controls { throttle: 0.3, ..Controls::default() };
+    for _ in 0..(8.0 / DT) as usize {
+        plane.step(&roll, DT);
+    }
+    assert!(plane.state().speed > 2.0, "speed {}", plane.state().speed);
+
+    let turn = Controls { throttle: 0.3, steer: 0.5, ..Controls::default() };
+    for _ in 0..(4.0 / DT) as usize {
+        plane.step(&turn, DT);
+    }
+    let heading = plane.state().heading;
+    assert!(heading > 0.5 && heading < 4.0, "heading {heading}");
+}
+
+#[test]
+fn steering_does_nothing_when_parked() {
+    let mut plane = Aircraft::on_runway(AircraftDef::trainer(), 0.0, 0.0, 0.0);
+    let turn = Controls { steer: 1.0, ..Controls::default() };
+    for _ in 0..(2.0 / DT) as usize {
+        plane.step(&turn, DT);
+    }
+    assert!(plane.state().heading.abs() < 1e-9);
+}

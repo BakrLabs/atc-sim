@@ -47,6 +47,8 @@ pub struct AircraftDef {
     pub rolling_mu: f64,
     pub brake_mu: f64,
     pub max_pitch_ground: f64,
+    pub wheelbase: f64,
+    pub max_steer: f64,
     pub max_sink_rate: f64,
     pub max_touchdown_bank: f64,
 }
@@ -106,6 +108,8 @@ impl AircraftDef {
             rolling_mu: 0.02,
             brake_mu: 0.45,
             max_pitch_ground: 0.2,
+            wheelbase: 1.7,
+            max_steer: 0.55,
             max_sink_rate: 4.0,
             max_touchdown_bank: 0.3,
         }
